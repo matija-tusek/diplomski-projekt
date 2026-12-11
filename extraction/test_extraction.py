@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from . import extractor
+from . import extractor, fetch_datasets
 from .datasets import load_documents
 from .evidence import locate
 from .schemas import LlmCandidate, LlmJob
@@ -142,6 +142,106 @@ class PipelineTest(unittest.TestCase):
         self.assertIsNone(profile["experience"][0]["months"])  # year-only dates
         self.assertIsNone(profile["languages"][0]["level"])
         self.assertIsNone(profile["preferences"]["target_roles"])
+
+
+class FetchDatasetsTest(unittest.TestCase):
+    def test_formatters_handle_values_and_nulls(self):
+        res = fetch_datasets.format_synthetic_resume({
+            "resume_id": "R_1", "role": "ML Engineer", "seniority": None,
+            "years_experience": 1, "education": "MSc", "skills": ["Python", "SQL"],
+            "summary": "Built ML models.", "experience_bullets": ["Trained classifiers"],
+        })
+        self.assertEqual(res["id"], "R_1")
+        self.assertNotIn("None", res["text"])
+        self.assertIn("Python, SQL", res["text"])
+
+        empty_res = fetch_datasets.format_synthetic_resume({"resume_id": None, "role": None})
+        self.assertEqual(empty_res["id"], "")
+        self.assertEqual(empty_res["text"], "")
+
+        job = fetch_datasets.format_tech_job({"job_id": None, "description": "Strong Python required."})
+        self.assertEqual(job["id"], "")
+        self.assertEqual(job["text"], "Strong Python required.")  # no leading newline
+
+    def test_pagination_idempotency_force_and_limits(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            tree = json.dumps([
+                {"type": "file", "path": "it-domain/a.pdf"},
+                {"type": "file", "path": "it-domain/b.PDF"},
+                {"type": "file", "path": "it-domain/readme.txt"},
+            ]).encode()
+            calls = []
+
+            def fake_get(url, **_):
+                calls.append(url)
+                if "/tree/main/" in url:
+                    return tree
+                if url.lower().endswith(".pdf"):
+                    return b"%PDF-1.4 mock"
+                offset = int(url.split("offset=")[1].split("&")[0])
+                rows = [{"row": {"job_id": f"J{i}", "title": "Dev", "description": "Python"}}
+                        for i in range(offset, min(offset + 2, 3))]
+                return json.dumps({"rows": rows}).encode()
+
+            with mock.patch.object(fetch_datasets, "_http_get", side_effect=fake_get):
+                fetch_datasets.fetch_resumes_pdf(out, limit=1)
+                self.assertEqual(len(list((out / "resumes_pdf").iterdir())), 1)
+                fetch_datasets.fetch_resumes_pdf(out, limit=2)  # downloads only missing 2nd PDF
+                self.assertEqual(len(list((out / "resumes_pdf").iterdir())), 2)
+                n = len(calls)
+                fetch_datasets.fetch_resumes_pdf(out, limit=2)  # case-insensitive skip
+                self.assertEqual(len(calls), n)
+
+                orig_fetch = fetch_datasets._fetch_hf_rows
+                with mock.patch.object(fetch_datasets, "_fetch_hf_rows",
+                                       side_effect=lambda ds, cfg, sp, lim: orig_fetch(ds, cfg, sp, lim, page_size=2)):
+                    jobs_path = fetch_datasets.fetch_hf_tech_jobs(out, limit=3)
+                lines = [json.loads(l) for l in jobs_path.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([r["id"] for r in lines], ["J0", "J1", "J2"])
+                n = len(calls)
+                fetch_datasets.fetch_hf_tech_jobs(out, limit=3)
+                self.assertEqual(len(calls), n)
+                fetch_datasets.fetch_hf_tech_jobs(out, limit=1, force=True)
+                self.assertGreater(len(calls), n)
+
+            with self.assertRaises(ValueError):
+                fetch_datasets.fetch_resumes_pdf(out, limit=0)
+            with self.assertRaises(ValueError):
+                fetch_datasets.fetch_hf_tech_jobs(out, limit=-1)
+
+    def test_atomic_cleanup_and_http_retry(self):
+        import urllib.error
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "jobs.jsonl"
+            with self.assertRaises(RuntimeError):
+                fetch_datasets._write_jsonl_atomic(p, iter([]))
+            self.assertFalse(p.exists())
+            self.assertFalse(p.with_suffix(".jsonl.tmp").exists())
+
+            def boom():
+                yield {"id": "1"}
+                raise OSError("network dropped")
+
+            with self.assertRaises(OSError):
+                fetch_datasets._write_jsonl_atomic(p, boom())
+            self.assertFalse(p.exists())
+            self.assertFalse(p.with_suffix(".jsonl.tmp").exists())
+
+        err404 = urllib.error.HTTPError("http://x", 404, "Not Found", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=err404) as m:
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch_datasets._http_get("http://x", retries=2)
+            self.assertEqual(m.call_count, 1)  # 4xx not retried
+
+        err503 = urllib.error.HTTPError("http://x", 503, "Unavailable", {}, None)
+        ok_resp = mock.MagicMock()
+        ok_resp.__enter__.return_value.read.return_value = b"ok"
+        with mock.patch("urllib.request.urlopen", side_effect=[err503, ok_resp]) as m, \
+             mock.patch.object(fetch_datasets.time, "sleep"):
+            self.assertEqual(fetch_datasets._http_get("http://x", retries=2), b"ok")
+            self.assertEqual(m.call_count, 2)
 
 
 if __name__ == "__main__":
