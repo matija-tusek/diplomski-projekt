@@ -82,7 +82,7 @@ def _months(start, end, stated, today=None):
     ("2024 - 2025" could be 2 or 24 months: unknown is not false).
     """
     if stated is not None:
-        return stated
+        return stated if stated >= 0 else None
     today = today or date.today()
     ym = re.compile(r"^(\d{4})-(\d{2})$")
 
@@ -101,8 +101,21 @@ def _months(start, end, stated, today=None):
 
 _NATIVE = re.compile(r"native|mother tongue|first language|materinsk|izvorn", re.I)
 _NUMBER_OR_NEGATION = re.compile(
-    r"\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|jedn\w*|dvij\w*|dva|tri|četiri|pet|šest"
-    r"|no|not|without|none|bez|nije|nisu)\b", re.I)
+    r"\d|\b(zero|one|two|three|four|five|six|seven|eight|nine|ten"
+    r"|jedn\w*|dvij\w*|dva|tri|četiri|pet|šest|sedam|osam|devet|deset"
+    r"|no|not|without|none|bez|ne|nije|nisu)\b", re.I)
+_STACK_CONTEXT = re.compile(r"\b(our\s+(?:tech\s+)?stack|we\s+use|naš\s+stack|koristimo)\b", re.I)
+_REQ_SIGNAL = re.compile(
+    r"\b(required|must|need|mandatory|strong|solid|experience|knowledge|familiarity|proficient"
+    r"|obavezn\w*|tražimo|poznavanj\w*|znanj\w*|iskustv\w*)\b", re.I)
+_SENIORITY_RE = re.compile(
+    r"(?:\(\s*m\s*/\s*[žzf]\s*\)"
+    r"|\b(?:jr|sr)(?:\.(?!\w)|\b)"
+    r"|\b(?:studentsk\w*\s+praks\w*|praks\w*|pripravnik|intern(?:ship)?|"
+    r"junior|senior|trainee|entry[- ]level|staff|principal)\b"
+    r"|(?<!\bteam\s)(?<!\btech\s)(?<!\bproduct\s)(?<!\bproject\s)(?<!\bengineering\s)(?<!\bqa\s)\blead\b(?=\s+\w))",
+    re.I,
+)
 
 
 def _grounded_level(level, evidence):
@@ -115,14 +128,14 @@ def _grounded_level(level, evidence):
         return None
     if level == "native":
         return level if _NATIVE.search(evidence["text"]) else None
-    pattern = rf"(?<![A-Za-z]){level[0]}\s*-?\s*{level[1]}(?!\d)"
+    pattern = rf"(?<![A-Za-z0-9]){level[0]}\s*-?\s*{level[1]}(?![A-Za-z0-9])"
     return level if re.search(pattern, evidence["text"], re.I) else None
 
 
 _DEGREE = {
-    "high_school": r"high school|secondary|gymnasium|gimnazij|srednj",
+    "high_school": r"high school|secondary|gymnasium|gimnazij|srednj|matur|strukovn|tehničk\w*\s+škol",
     "bsc": r"bachelor|\bb\.?sc|\bb\.?a\b|undergraduate|preddiplom|prvostup|bacc",
-    "msc": r"master|\bm\.?sc|\bm\.?a\b|\bgraduate|(?<!pred)diplomsk|magist",
+    "msc": r"master|\bm\.?sc|\bm\.?a\b|\bgraduate\s+(?:student|degree|program|programme|studies|studij)|(?<!pred)diplomsk|magist",
     "phd": r"ph\.?d|doctor|doktor",
 }
 
@@ -132,6 +145,31 @@ def _grounded_degree(level, evidence):
     if level is None or evidence is None:
         return None
     return level if re.search(_DEGREE[level], evidence["text"], re.I) else None
+
+
+def _refine_skill_modality(modality: str, evidence_text: str) -> str:
+    """Downgrade pure company-stack mentions erroneously tagged as 'required' to 'unspecified'."""
+    if modality == "required" and _STACK_CONTEXT.search(evidence_text) and not _REQ_SIGNAL.search(evidence_text):
+        return "unspecified"
+    return modality
+
+
+def _strip_seniority(value: str) -> str:
+    cleaned = _SENIORITY_RE.sub(" ", value)
+    cleaned = re.sub(r"\(\s*\)", " ", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    return re.sub(r"^[\s:\-,–—|/]+|[\s:\-,–—|/]+$", "", cleaned)
+
+
+def _clean_occupation(occupation: str | None, title: str) -> str | None:
+    """Strip seniority/gender markers from occupation, falling back to cleaned title."""
+    for candidate in (occupation, title):
+        if candidate and candidate.strip():
+            cleaned = _strip_seniority(candidate.strip())
+            if cleaned:
+                return cleaned
+    raw = (occupation or "").strip() or (title or "").strip()
+    return raw or None
 
 
 def _skills(ground, groups, with_modality):
@@ -144,13 +182,14 @@ def _skills(ground, groups, with_modality):
         ev = ground(group.evidence, "skills: " + ", ".join(names))
         if ev is None:
             continue
+        modality = _refine_skill_modality(group.modality, ev["text"]) if with_modality else None
         for name in names:
             if name.lower() in seen:
                 continue
             seen.add(name.lower())
             item = {"name": name}
             if with_modality:
-                item["modality"] = group.modality
+                item["modality"] = modality
             item["evidence"] = ev
             items.append(item)
     return items
@@ -233,7 +272,7 @@ def extract_candidate(text, candidate_id, today=None, preferences_override=None,
                 "evidence": ev,
             })
 
-    experience = []
+    experience, from_experience = [], []
     for x in llm.experience:
         ev = ground(x.evidence, f"experience: {x.title}")
         if ev:
@@ -242,18 +281,19 @@ def extract_candidate(text, candidate_id, today=None, preferences_override=None,
                 "months": _months(x.start, x.end, x.stated_duration_months, today),
                 "description": x.description, "evidence": ev,
             })
+            if x.description and x.skills_used:
+                from_experience.append(LlmSkills(evidence=x.description, names=x.skills_used))
 
-    # Skills from the skills section, plus skills named in experience descriptions
-    # (grounded on the description sentence, which the model copies word-for-word).
-    from_experience = [LlmSkills(evidence=x.description, names=x.skills_used)
-                       for x in llm.experience if x.description and x.skills_used]
+    # Skills from the skills section, plus skills named in grounded experience descriptions.
     skills = _skills(ground, llm.skills + from_experience, with_modality=False)
 
     languages = []
     for lang in llm.languages:
+        if not lang.language.strip():
+            continue
         ev = ground(lang.evidence, f"language: {lang.language}")
         if ev:
-            languages.append({"language": lang.language, "level": _grounded_level(lang.level, ev),
+            languages.append({"language": lang.language.strip(), "level": _grounded_level(lang.level, ev),
                               "evidence": ev})
 
     p = llm.preferences
@@ -297,14 +337,19 @@ def extract_job(text, job_id, dataset="manual", model=None, retries=2):
 
     languages = []
     for lang in llm.languages:
+        if not lang.language.strip():
+            continue
         ev = ground(lang.evidence, f"language: {lang.language}")
         if ev:
             languages.append({
-                "language": lang.language, "level": _grounded_level(lang.level, ev),
+                "language": lang.language.strip(), "level": _grounded_level(lang.level, ev),
                 "modality": lang.modality, "evidence": ev,
             })
 
-    experience = _requirement(ground, llm.experience, "experience", min_years=llm.experience.min_years)
+    min_years = llm.experience.min_years
+    if min_years is not None and min_years < 0:
+        min_years = None
+    experience = _requirement(ground, llm.experience, "experience", min_years=min_years)
     if experience and not _NUMBER_OR_NEGATION.search(experience["evidence"]["text"]):
         ground.found -= 1  # the quote exists, but it does not state a number of years
         ground.dropped.append({"item": "experience (no number in evidence)",
@@ -316,6 +361,9 @@ def extract_job(text, job_id, dataset="manual", model=None, retries=2):
     if education:
         education["level"] = _grounded_degree(education["level"], education["evidence"])
         if education["level"] is None and education["field"] is None:
+            ground.found -= 1
+            ground.dropped.append({"item": "education (no degree in evidence)",
+                                   "quote": education["evidence"]["text"]})
             education = None
 
     country = llm.location.country.strip().upper() if llm.location.country else None
@@ -324,7 +372,7 @@ def extract_job(text, job_id, dataset="manual", model=None, retries=2):
         "job_id": job_id,
         "source": {"dataset": dataset, "raw_text": text},
         "title": llm.title,
-        "occupation": llm.occupation,
+        "occupation": _clean_occupation(llm.occupation, llm.title),
         "company": llm.company,
         "job_type": llm.job_type,
         "location": {

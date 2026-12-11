@@ -75,12 +75,12 @@ def _rows(path: Path):
         with path.open(encoding="utf-8-sig", newline="") as f:
             yield from csv.DictReader(f)
     elif suffix == ".jsonl":
-        with path.open(encoding="utf-8") as f:
+        with path.open(encoding="utf-8-sig") as f:
             for line in f:
                 if line.strip():
                     yield json.loads(line)
     elif suffix == ".json":
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, list):
             raise ValueError(f"Expected a JSON list of objects in {path}")
         yield from data

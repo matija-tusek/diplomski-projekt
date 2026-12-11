@@ -28,9 +28,10 @@ Fields:
   skills_used: every skill, tool, programming language or method named in this role's description,
   e.g. "Developed machine-learning models in Python" gives ["machine learning", "Python"];
   "Ran weekly lab sessions in C" gives ["C"]; "Built REST APIs using FastAPI" gives ["REST APIs", "FastAPI"].
-- skills: groups of {evidence, names} from the skills section and project descriptions. For each line
-  that mentions skills, tools, programming languages, frameworks or methods, add one group: the line as
-  evidence and ALL skills on it as names, e.g. "SQL (PostgreSQL)" gives ["SQL", "PostgreSQL"].
+- skills: groups of {evidence, names} from the skills section and project descriptions (do not skip
+  project bullets). For each line that mentions skills, tools, programming languages, frameworks or
+  methods, add one group: the line as evidence and ALL skills on it as base/nominative tool names
+  (e.g. "u Javi" gives "Java", "SQL (PostgreSQL)" gives ["SQL", "PostgreSQL"]).
   Do not list spoken languages as skills.
 - languages: spoken languages. level: a CEFR level (A1-C2) only if the text writes one; "native" only
   for native / mother tongue. Words like "fluent", "good" or "basic" without a level give null.
@@ -48,7 +49,8 @@ Every requirement has a modality:
   with no softening word).
 - "preferred": nice-to-haves (a plus, an advantage, preferred, nice to have, ideally, bonus).
 - "unspecified": the ad mentions it but does not say whether the candidate needs it, e.g. a
-  description of the company's tech stack ("Our stack: Python and Spark") or of the daily work.
+  description of the company's tech stack ("Our stack: Python and Spark") or daily work. Never mark a
+  company stack description as "required".
 
 Fields:
 - title: the job title as written. occupation: the occupation name without seniority words such as
@@ -58,9 +60,11 @@ Fields:
   an ISO 3166-1 alpha-2 code (Croatia "HR", Germany "DE", Austria "AT", Slovenia "SI"), else null.
 - remote_mode: onsite (in the office), hybrid (some days in the office), remote, or any (the candidate
   chooses, e.g. "work from home or from our office, whatever suits you"). value null if not stated.
-- skills: groups of {evidence, names, modality}. For each line or sentence that mentions skills, tools,
+- skills: groups of {evidence, names, modality}. For each line or clause that mentions skills, tools,
   technologies or methods, add one group with ALL skills on it: "Familiarity with pandas and
-  scikit-learn" gives names ["pandas", "scikit-learn"]. Do not list spoken languages as skills.
+  scikit-learn" gives names ["pandas", "scikit-learn"]. If one sentence mixes modalities (e.g. "Python
+  is required, Docker is a plus"), output separate groups with each clause as evidence. Do not list
+  spoken languages as skills.
 - education: required degree level and field (field = subject, e.g. "Computer Science"). Only fill the
   level if a degree is named (bachelor, master, MSc, PhD, ...); being a student is NOT a degree level.
 - student_status_required: value = true if the candidate must be a current student, false if the ad says

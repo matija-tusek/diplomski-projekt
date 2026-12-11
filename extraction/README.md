@@ -34,17 +34,22 @@ quotes were found in the source and lists any item that was dropped.
 
 ### Datasets
 
-Datasets are never committed (`data/` is git-ignored). Put the file under `data/` and point the CLI
-at it, naming the text column and (optionally) the id column:
+Datasets are never committed (`data/` is git-ignored). Run the fetcher once per machine to download
+real IT PDF resumes, synthetic CVs, and real tech job ads from Hugging Face into `data/`:
 
 ```powershell
-.\.venv\Scripts\python.exe -m extraction.cli job data/jobs.csv --text-column description --id-column id --limit 20
-.\.venv\Scripts\python.exe -m extraction.cli cv  data/cvs.jsonl --text-column resume_text --limit 20
-.\.venv\Scripts\python.exe -m extraction.cli cv  data/cv_folder/          # one .txt per CV
+.\.venv\Scripts\python.exe -m extraction.fetch_datasets
 ```
 
-Supported: a `.txt` file, a folder of `.txt` files, `.csv`, `.json` (list of objects), `.jsonl`.
-Several documents are written to `output/<cv|job>_profiles.jsonl`, one profile per line.
+Then run extraction on single files (`.txt`, `.pdf`, `.docx`), folders, or tabular datasets (`.csv`, `.json`, `.jsonl`):
+
+```powershell
+.\.venv\Scripts\python.exe -m extraction.cli cv  data/resumes_pdf/ --limit 10 --resume
+.\.venv\Scripts\python.exe -m extraction.cli cv  data/resumes_pdf/some_cv.pdf --preferences prefs.json
+.\.venv\Scripts\python.exe -m extraction.cli job data/hf_tech_jobs/jobs.jsonl --id-column id --limit 50 --resume
+```
+
+Multi-document runs stream each profile to `output/<cv|job>_profiles.jsonl` (safe to interrupt and continue with `--resume`, with per-document error logging via `--errors`).
 
 ### Using it from Python (e.g. Group 4's pipeline)
 
@@ -63,9 +68,10 @@ job, report = extract_job(ad_text, "job_284", dataset="synthetic")
 | `prompts.py` | System prompts: rules for each field, modality wording, "never guess". |
 | `evidence.py` | Finds each evidence quote in the source and computes `char_start` / `char_end`. |
 | `extractor.py` | `extract_candidate()` / `extract_job()`: LLM call → evidence → derived values → validation. |
-| `datasets.py` | Loads documents from `.txt`, folders, `.csv`, `.json`, `.jsonl`. |
+| `datasets.py` | Loads documents from `.txt`, `.pdf`, `.docx`, folders, `.csv`, `.json`, `.jsonl`. |
+| `fetch_datasets.py` | One-command downloader for open PDF resumes, synthetic CVs, and HF tech jobs into `data/`. |
 | `cli.py` | Command line for single files and whole datasets. |
-| `evaluate.py` | Scores extraction against the hand-labelled gold set. |
+| `evaluate.py` | Scores extraction against the hand-labelled gold set or fetched `--dataset` JSONL files. |
 | `gold/` | 5 CVs + 5 job ads (English and Croatian) with `labels.json`. |
 | `test_extraction.py` | Offline unit tests (LLM mocked). |
 
@@ -115,6 +121,7 @@ job, report = extract_job(ad_text, "job_284", dataset="synthetic")
 ```powershell
 .\.venv\Scripts\python.exe -m extraction.evaluate          # runs the LLM on all 10 gold docs
 .\.venv\Scripts\python.exe -m extraction.evaluate --reuse  # re-score cached predictions only
+.\.venv\Scripts\python.exe -m extraction.evaluate --dataset data/hf_tech_jobs/jobs.jsonl --kind job --limit 10
 .\.venv\Scripts\python.exe -m unittest extraction.test_extraction
 ```
 
@@ -147,9 +154,8 @@ optimistic. The next step is a held-out set from the real datasets.
 ## Notes for other groups
 
 - **Group 2:** skill names are raw terms as written (`"Vue.js"`, and in Croatian text possibly
-  inflected forms like `"Javi"`, `"Excela"`). Normalization and ESCO linking are yours. The prompt
-  asks for `occupation` without seniority words, but the 4B model usually copies the title
-  (`"Machine Learning Intern"`), so strip intern / junior / senior before occupation mapping.
+  inflected forms like `"Excela"`). Normalization and ESCO linking are yours. `occupation` is now
+  stripped of common seniority/gender markers (`intern`, `junior`, `senior`, `studentska praksa`, `(m/ž)`).
 - **Group 4 (`schemas/models.py` on `group04`):** our output can contain `null` where your models
   currently require a value, as the contract's "unknown is not false" rule requires: language
   `level` (ad says just "German is a plus"), education `level` / `status` (e.g. "degree in CS or

@@ -24,7 +24,7 @@ CACHE = Path("output") / "gold"
 
 
 def norm(value):
-    return "".join(ch for ch in str(value).lower() if ch.isalnum())
+    return "".join(ch for ch in str(value).lower() if ch.isalnum() or ch in "+#")
 
 
 def alts(gold):
@@ -110,11 +110,42 @@ def score_job(s, doc, gold, pred):
         s.check("job.languages.modality", doc, g["modality"], p["modality"])
     edu = pred["education"]
     s.check("job.education.level", doc, gold["education"] and gold["education"]["level"], edu and edu["level"])
+    if gold["education"] and "modality" in gold["education"]:
+        s.check("job.education.modality", doc, gold["education"]["modality"], edu and edu["modality"])
     s.check("job.student_status_required", doc, gold["student_status_required"],
             (pred["student_status_required"] or {}).get("value"))
     exp = pred["experience"]
     s.check("job.experience.min_years", doc, gold["experience_min_years"], exp and exp["min_years"],
             lambda a, b: a == b)
+
+
+_EDU_ALIASES = {"high school": "high_school", "bachelor": "bsc", "ba": "bsc", "bs": "bsc", "bsc": "bsc",
+                "master": "msc", "ma": "msc", "ms": "msc", "msc": "msc", "phd": "phd", "doctorate": "phd"}
+_WORKPLACE_ALIASES = {"on-site": "onsite", "on_site": "onsite", "onsite": "onsite",
+                      "hybrid": "hybrid", "remote": "remote"}
+
+
+def score_dataset_row(s: Scores, kind: str, doc: str, labels: dict, pred: dict) -> None:
+    """Score extracted profile against silver/held-out labels from fetched JSONL datasets."""
+    if kind == "cv":
+        if labels.get("skills"):
+            s.match_list("dataset.cv.skills", doc, labels["skills"], pred["skills"],
+                         lambda x: x if isinstance(x, str) else x["name"])
+        gold_edu = _EDU_ALIASES.get(str(labels.get("education") or "").strip().lower())
+        if gold_edu:
+            pred_levels = {e["level"] for e in pred["education"] if e.get("level")}
+            s.check("dataset.cv.education_level", doc, True, gold_edu in pred_levels, lambda a, b: a == b)
+        return
+
+    if labels.get("country_code"):
+        s.check("dataset.job.country", doc, labels["country_code"], pred["location"]["country"])
+    gold_wm = _WORKPLACE_ALIASES.get(str(labels.get("workplace_type") or "").strip().lower())
+    if gold_wm:
+        s.check("dataset.job.remote_mode", doc, gold_wm, (pred["remote_mode"] or {}).get("value"))
+    if labels.get("title"):
+        s.check("dataset.job.title", doc, labels["title"], pred["title"], contains)
+    if labels.get("company"):
+        s.check("dataset.job.company", doc, labels["company"], pred["company"], contains)
 
 
 def predict(kind, doc, reuse):
@@ -133,21 +164,53 @@ def predict(kind, doc, reuse):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Score extraction on the gold set")
+    parser = argparse.ArgumentParser(description="Score extraction on gold set or a fetched JSONL dataset")
     parser.add_argument("--reuse", action="store_true", help="use cached predictions from output/gold/")
+    parser.add_argument("--dataset", type=Path, help="evaluate held-out fetched JSONL (from fetch_datasets)")
+    parser.add_argument("--kind", choices=["cv", "job"], help="document kind when using --dataset")
+    parser.add_argument("--limit", type=int, default=10, help="max docs when using --dataset")
+    parser.add_argument("--out", type=Path, default=Path("output") / "eval_report.json")
     args = parser.parse_args(argv)
-    sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
 
-    labels = json.loads((GOLD / "labels.json").read_text(encoding="utf-8"))
     s = Scores()
     found = dropped = 0
-    for kind, scorer in (("cv", score_cv), ("job", score_job)):
-        for doc, gold in labels[kind].items():
-            print(f"{doc} ...", flush=True)
-            result = predict(kind, doc, args.reuse)
-            found += result["report"]["evidence_found"]
-            dropped += len(result["report"]["dropped"])
-            scorer(s, doc, gold, result["profile"])
+    if args.dataset:
+        if not args.kind:
+            parser.error("--kind is required when using --dataset")
+        if args.reuse:
+            parser.error("--reuse is only supported for the gold set, not --dataset")
+        if args.limit <= 0:
+            parser.error("--limit must be > 0")
+        with args.dataset.open(encoding="utf-8-sig") as f:
+            seen = 0
+            for i, line in enumerate(f):
+                if not line.strip():
+                    continue
+                if seen >= args.limit:
+                    break
+                row = json.loads(line)
+                raw_id = row.get("id")
+                doc = str(raw_id) if raw_id not in (None, "") else str(i)
+                print(f"{doc} ...", flush=True)
+                if args.kind == "cv":
+                    profile, report = extract_candidate(row["text"], f"cand_{doc}")
+                else:
+                    profile, report = extract_job(row["text"], f"job_{doc}", args.dataset.stem)
+                found += report["evidence_found"]
+                dropped += len(report["dropped"])
+                score_dataset_row(s, args.kind, doc, row.get("labels") or {}, profile)
+                seen += 1
+    else:
+        labels = json.loads((GOLD / "labels.json").read_text(encoding="utf-8"))
+        for kind, scorer in (("cv", score_cv), ("job", score_job)):
+            for doc, gold in labels[kind].items():
+                print(f"{doc} ...", flush=True)
+                result = predict(kind, doc, args.reuse)
+                found += result["report"]["evidence_found"]
+                dropped += len(result["report"]["dropped"])
+                scorer(s, doc, gold, result["profile"])
 
     lines = [f"Model: {MODEL}", "", f"{'list field':32} {'P':>5} {'R':>5} {'F1':>5}   (tp/pred/gold)"]
     summary = {"model": MODEL, "lists": {}, "accuracy": {}}
@@ -168,10 +231,9 @@ def main(argv=None):
               "", f"Errors ({len(s.errors)}):"] + [f"  {e}" for e in s.errors]
     print("\n".join(lines))
 
-    out = Path("output") / "eval_report.json"
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\nSaved {out}")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\nSaved {args.out}")
 
 
 if __name__ == "__main__":

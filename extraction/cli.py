@@ -49,7 +49,7 @@ def _load_completed_ids(path: Path) -> set[str]:
 def _load_preferences(path: Path | None) -> dict | None:
     if path is None:
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     return validate_preferences_override(data)
 
 

@@ -13,7 +13,7 @@ Two layers:
 """
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SCHEMA_VERSION = "1.0"
 
@@ -55,7 +55,7 @@ class LlmExperience(BaseModel):
     organization: str | None
     start: str | None
     end: str | None
-    stated_duration_months: int | None
+    stated_duration_months: int | None = Field(ge=0)
     description: str | None
     skills_used: list[str]
 
@@ -110,7 +110,7 @@ class LlmStudentRequired(BaseModel):
 
 class LlmJobExperience(BaseModel):
     evidence: str | None
-    min_years: float | None
+    min_years: float | None = Field(ge=0)
     modality: Modality
 
 
@@ -153,6 +153,12 @@ class Evidence(Strict):
     source_field: Literal["cv_text", "job_text"]
     char_start: int = Field(ge=0)
     char_end: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _check_span(self) -> "Evidence":
+        if self.char_end < self.char_start:
+            raise ValueError("char_end must be >= char_start")
+        return self
 
 
 class CandidateSource(Strict):

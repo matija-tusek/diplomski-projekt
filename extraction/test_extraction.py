@@ -6,10 +6,10 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from . import cli, extractor, fetch_datasets
+from . import cli, evaluate, extractor, fetch_datasets
 from .datasets import load_documents
 from .evidence import locate
-from .schemas import LlmCandidate, LlmJob
+from .schemas import Evidence, LlmCandidate, LlmExperience, LlmJob, LlmJobExperience
 
 SOURCE = "LANGUAGES\nCroatian (native), English (C1), German (A2).\nDeveloped machine-learning models in Python."
 
@@ -32,6 +32,20 @@ class LocateTest(unittest.TestCase):
         self.assertIsNone(locate("French (B1)", SOURCE, "cv_text"))
         self.assertIsNone(locate("  ", SOURCE, "cv_text"))
 
+    def test_symbols_and_word_boundaries(self):
+        src = "Croatian developer. Experience with C++ and C#, plus Go."
+        self.assertEqual(locate("c++", src, "cv_text")["text"], "C++")
+        self.assertEqual(locate("c#", src, "cv_text")["text"], "C#")
+        self.assertIsNone(locate("C", src, "cv_text"))  # must not match C inside C++/C#
+        self.assertIsNone(locate("++", src, "cv_text"))  # must not split C++
+        self.assertIsNone(locate("c++", "Croatian developer with Python.", "cv_text"))
+        self.assertIsNone(locate("go", "Designed algorithms for routing.", "cv_text"))
+        self.assertEqual(locate("go", src, "cv_text")["text"], "Go")
+        # Multi-word quotes truncated mid-word by 4B LLM should still ground cleanly
+        ad = "Work from home or from our Ljubljana office, whatever suits you."
+        self.assertEqual(locate("work from home or from our Ljub", ad, "job_text")["text"],
+                         "Work from home or from our Ljub")
+
 
 class MonthsTest(unittest.TestCase):
     today = date(2026, 11, 11)
@@ -47,6 +61,7 @@ class MonthsTest(unittest.TestCase):
 
     def test_stated_duration_wins(self):
         self.assertEqual(extractor._months(None, None, 6, self.today), 6)
+        self.assertIsNone(extractor._months(None, None, -3, self.today))
 
 
 class LevelTest(unittest.TestCase):
@@ -56,6 +71,7 @@ class LevelTest(unittest.TestCase):
     def test_level_must_be_written(self):
         self.assertEqual(extractor._grounded_level("B2", self.ev("English (B2 or higher)")), "B2")
         self.assertEqual(extractor._grounded_level("A2", self.ev("German (A-2)")), "A2")
+        self.assertIsNone(extractor._grounded_level("B2", self.ev("B2B SaaS sales platform")))
         self.assertIsNone(extractor._grounded_level("C1", self.ev("fluent English")))
         self.assertEqual(extractor._grounded_level("native", self.ev("Hrvatski (materinski)")), "native")
         self.assertIsNone(extractor._grounded_level("native", self.ev("Croatian, fluent")))
@@ -63,9 +79,41 @@ class LevelTest(unittest.TestCase):
     def test_degree_must_be_named(self):
         self.assertEqual(extractor._grounded_degree("msc", self.ev("Current MSc student")), "msc")
         self.assertEqual(extractor._grounded_degree("msc", self.ev("Diplomski studij Računarstva")), "msc")
+        self.assertIsNone(extractor._grounded_degree("msc", self.ev("Fresh BSc graduate in CS")))
+        self.assertEqual(extractor._grounded_degree("high_school", self.ev("Tehnička škola Zagreb, matura")), "high_school")
+        self.assertIsNone(extractor._grounded_degree("high_school", self.ev("Tehničko veleučilište u Zagrebu")))
         self.assertIsNone(extractor._grounded_degree("msc", self.ev("Preddiplomski studij Računarstva")))
         self.assertIsNone(extractor._grounded_degree("msc", self.ev("Third-year undergraduate student")))
         self.assertIsNone(extractor._grounded_degree("bsc", self.ev("Status redovnog studenta je obavezan.")))
+        for phrase in ("Zero years needed", "Ne tražimo prethodno iskustvo", "Sedam godina iskustva"):
+            self.assertIsNotNone(extractor._NUMBER_OR_NEGATION.search(phrase))
+
+    def test_occupation_and_stack_modality_refinement(self):
+        self.assertEqual(extractor._clean_occupation("Machine Learning Intern", "ML Intern"), "Machine Learning")
+        self.assertEqual(extractor._clean_occupation(None, "Studentska praksa: Data Analyst (m/ž)"), "Data Analyst")
+        self.assertEqual(extractor._clean_occupation("Jr. Backend Developer", "x"), "Backend Developer")
+        self.assertEqual(extractor._clean_occupation("Backend Developer (Junior)", "x"), "Backend Developer")
+        self.assertEqual(extractor._clean_occupation("Team Lead", "Team Lead"), "Team Lead")
+        self.assertEqual(extractor._clean_occupation("Intern", "Backend Intern"), "Backend")
+        self.assertEqual(
+            extractor._refine_skill_modality("required", "Our stack: Python, Apache Airflow and Spark."),
+            "unspecified",
+        )
+        self.assertEqual(
+            extractor._refine_skill_modality("required", "We use Python and strong Python skills are required."),
+            "required",
+        )
+
+    def test_schema_numeric_and_span_validators(self):
+        from pydantic import ValidationError
+
+        with self.assertRaises(ValidationError):
+            Evidence(text="ab", source_field="cv_text", char_start=5, char_end=2)
+        with self.assertRaises(ValidationError):
+            LlmExperience(evidence="x", title="Dev", organization=None, start=None, end=None,
+                          stated_duration_months=-1, description=None, skills_used=[])
+        with self.assertRaises(ValidationError):
+            LlmJobExperience(evidence="x", min_years=-2, modality="required")
 
 
 class DatasetsTest(unittest.TestCase):
@@ -238,6 +286,94 @@ class PipelineTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             extractor.call_llm("sys", text, LlmCandidate, retries=-1)
 
+    def test_dropped_experience_and_education_accounting(self):
+        # Ungrounded experience must NOT leak its skills_used into candidate skills
+        cv_text = "Ana\nSKILLS: Python\nBuilt apps in Rust."
+        cv_llm = {
+            "student_status": {"evidence": None, "is_student": None},
+            "education": [], "languages": [],
+            "skills": [{"evidence": "Python", "names": ["Python"]}],
+            "experience": [{"evidence": "Hallucinated Role 2020", "title": "Dev", "organization": None,
+                            "start": None, "end": None, "stated_duration_months": None,
+                            "description": "Built apps in Rust.", "skills_used": ["Rust"]}],
+            "preferences": {"target_roles": [], "interests": [], "locations": [], "remote_mode": None, "job_types": []},
+        }
+        with fake_llm(cv_llm):
+            profile, report = extractor.extract_candidate(cv_text, "cand_drop")
+        self.assertEqual([s["name"] for s in profile["skills"]], ["Python"])
+        self.assertEqual(len(report["dropped"]), 1)
+
+        # Job education dropped by _grounded_degree must be accounted for in report
+        job_text = "Data Intern\nStatus redovnog studenta je obavezan.\nOur stack: Python, Spark."
+        job_llm = {
+            "title": "Data Intern", "occupation": "Data Intern", "company": None, "job_type": "internship",
+            "location": {"city": None, "country": None},
+            "remote_mode": {"evidence": None, "value": None, "modality": "unspecified"},
+            "skills": [{"evidence": "Our stack: Python, Spark.", "names": ["Python", "Spark"], "modality": "required"}],
+            "education": {"evidence": "Status redovnog studenta je obavezan.", "level": "bsc", "field": None, "modality": "required"},
+            "student_status_required": {"evidence": "Status redovnog studenta je obavezan.", "value": True, "modality": "required"},
+            "experience": {"evidence": None, "min_years": None, "modality": "unspecified"},
+            "languages": [{"evidence": "", "language": "", "level": None, "modality": "unspecified"}],
+        }
+        with fake_llm(job_llm):
+            job_prof, job_rep = extractor.extract_job(job_text, "job_drop", "test")
+        self.assertIsNone(job_prof["education"])
+        self.assertEqual(job_prof["occupation"], "Data")
+        self.assertEqual([s["modality"] for s in job_prof["skills"]], ["unspecified", "unspecified"])
+        self.assertTrue(any("education" in d["item"] for d in job_rep["dropped"]))
+        self.assertEqual(job_rep["evidence_found"], 2)  # skills + student_status; education decremented
+
+
+class EvaluateHelpersTest(unittest.TestCase):
+    def test_norm_preserves_symbols_and_dataset_scoring(self):
+        self.assertNotEqual(evaluate.norm("C++"), evaluate.norm("C"))
+        self.assertNotEqual(evaluate.norm("C#"), evaluate.norm("C"))
+        s = evaluate.Scores()
+        evaluate.score_dataset_row(s, "cv", "R1", {"skills": ["Python", "C++"], "education": "BSc"}, {
+            "skills": [{"name": "Python"}, {"name": "C++"}],
+            "education": [{"level": "bsc"}],
+        })
+        self.assertEqual(s.prf["dataset.cv.skills"], [2, 2, 2])
+        self.assertEqual(s.acc["dataset.cv.education_level"], [1, 1])
+
+        evaluate.score_dataset_row(s, "job", "J1", {
+            "country_code": "HR", "workplace_type": "hybrid", "title": "Backend Intern", "company": "Acme",
+        }, {
+            "location": {"country": "HR"}, "remote_mode": {"value": "hybrid"},
+            "title": "Backend Intern", "company": "Acme d.o.o.",
+        })
+        self.assertEqual(s.acc["dataset.job.country"], [1, 1])
+        self.assertEqual(s.acc["dataset.job.remote_mode"], [1, 1])
+
+        # score_job checks education modality when provided in gold
+        s2 = evaluate.Scores()
+        evaluate.score_job(s2, "j", {
+            "job_type": "internship", "remote_mode": None, "city": None, "country": None,
+            "skills": [], "skills_optional": [], "languages": [],
+            "education": {"level": "msc", "modality": "required"},
+            "student_status_required": None, "experience_min_years": None,
+        }, {
+            "job_type": "internship", "remote_mode": None, "location": {"city": None, "country": None},
+            "skills": [], "languages": [],
+            "education": {"level": "msc", "modality": "preferred"},
+            "student_status_required": None, "experience": None,
+        })
+        self.assertEqual(s2.acc["job.education.modality"], [0, 1])
+
+        # evaluate.main --dataset mode runs end-to-end with mocked extractor
+        with tempfile.TemporaryDirectory() as d:
+            ds_path = Path(d) / "resumes.jsonl"
+            ds_path.write_text(json.dumps({
+                "id": 0, "text": "BSc developer with Python", "labels": {"skills": ["Python"], "education": "BSc"},
+            }) + "\n", encoding="utf-8")
+            fake_prof = ({"skills": [{"name": "Python"}], "education": [{"level": "bsc"}]},
+                         {"evidence_found": 2, "dropped": []})
+            with mock.patch.object(evaluate, "extract_candidate", return_value=fake_prof) as m:
+                evaluate.main(["--dataset", str(ds_path), "--kind", "cv", "--limit", "1", "--out", str(Path(d) / "r.json")])
+            self.assertEqual(m.call_args.args[1], "cand_0")
+            with self.assertRaises(SystemExit):
+                evaluate.main(["--dataset", str(ds_path), "--kind", "cv", "--reuse"])
+
 
 class CliBatchTest(unittest.TestCase):
     def test_streaming_resume_error_isolation_and_prefs(self):
@@ -256,7 +392,7 @@ class CliBatchTest(unittest.TestCase):
                 json.dumps({"id": "3", "text": "CV three with Python"}),
             ]) + "\n", encoding="utf-8")
             prefs = tmp / "prefs.json"
-            prefs.write_text(json.dumps({"locations": ["Zagreb"], "remote_mode": "remote"}), encoding="utf-8")
+            prefs.write_text(json.dumps({"locations": ["Zagreb"], "remote_mode": "remote"}), encoding="utf-8-sig")
             out = tmp / "out.jsonl"
             err = tmp / "err.jsonl"
 
