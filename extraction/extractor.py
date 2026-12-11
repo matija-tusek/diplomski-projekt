@@ -9,6 +9,7 @@ Steps for one document:
 """
 import os
 import re
+import time
 from datetime import date
 
 import ollama
@@ -22,24 +23,35 @@ from .schemas import (
     LlmCandidate,
     LlmJob,
     LlmSkills,
+    Preferences,
 )
 
 MODEL = os.environ.get("EXTRACTION_MODEL", "qwen3:4b-instruct")
 OPTIONS = {"temperature": 0, "num_ctx": 8192}
 
 
-def call_llm(system_prompt, text, schema):
-    """One structured-output call. Returns an instance of `schema`."""
-    response = ollama.chat(
-        model=MODEL,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": text},
-        ],
-        format=schema.model_json_schema(),
-        options=OPTIONS,
-    )
-    return schema.model_validate_json(response.message.content)
+def call_llm(system_prompt, text, schema, model=None, retries=2):
+    """One structured-output call with retries on transient/parse failures."""
+    if retries < 0:
+        raise ValueError(f"retries must be >= 0, got {retries}")
+    model_name = model or MODEL
+    for attempt in range(retries + 1):
+        try:
+            response = ollama.chat(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": text},
+                ],
+                format=schema.model_json_schema(),
+                options=OPTIONS,
+            )
+            return schema.model_validate_json(response.message.content)
+        except Exception:
+            if attempt == retries:
+                raise
+            time.sleep(1.0 * (attempt + 1))
+    raise AssertionError("unreachable")
 
 
 class _Grounder:
@@ -149,15 +161,58 @@ def _or_none(values):
     return values or None
 
 
+_PREF_LIST_FIELDS = ("target_roles", "interests", "locations", "job_types")
+_PREF_FIELDS = set(_PREF_LIST_FIELDS) | {"remote_mode"}
+
+
+def _clean_str_list(values):
+    if not values:
+        return None
+    cleaned = list(dict.fromkeys(v.strip() for v in values if isinstance(v, str) and v.strip()))
+    return cleaned or None
+
+
+def validate_preferences_override(override: dict | None) -> dict | None:
+    """Validate and normalize manual preferences upfront (fail fast before any LLM call)."""
+    if override is None:
+        return None
+    if not isinstance(override, dict):
+        raise ValueError("preferences_override must be a dict")
+    unknown = set(override) - _PREF_FIELDS
+    if unknown:
+        raise ValueError(f"Unknown preference field(s): {', '.join(sorted(unknown))}")
+    normalized = {}
+    for key, val in override.items():
+        if val is None:
+            continue
+        if key in _PREF_LIST_FIELDS:
+            if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+                raise ValueError(f"Preference '{key}' must be a list of strings")
+            normalized[key] = _clean_str_list(val)
+        else:
+            normalized[key] = val
+    # Validate enum values (remote_mode, job_types) via the contract model
+    Preferences.model_validate({k: normalized.get(k) for k in _PREF_FIELDS})
+    return normalized
+
+
+def _merge_preferences(extracted: dict, override: dict | None) -> dict:
+    """Overlay validated user-supplied preferences onto CV-extracted preferences."""
+    if not override:
+        return extracted
+    return {**extracted, **override}
+
+
 def _graduation(value):
     if value and re.fullmatch(r"\d{4}(-(0[1-9]|1[0-2]))?", value.strip()):
         return value.strip()
     return None
 
 
-def extract_candidate(text, candidate_id, today=None):
+def extract_candidate(text, candidate_id, today=None, preferences_override=None, model=None, retries=2):
     """CV text -> (CandidateProfile dict, report dict)."""
-    llm = call_llm(CV_PROMPT, text, LlmCandidate)
+    validated_override = validate_preferences_override(preferences_override)
+    llm = call_llm(CV_PROMPT, text, LlmCandidate, model=model, retries=retries)
     ground = _Grounder(text, "cv_text")
 
     status_evidence = None
@@ -202,6 +257,13 @@ def extract_candidate(text, candidate_id, today=None):
                               "evidence": ev})
 
     p = llm.preferences
+    preferences = _merge_preferences({
+        "target_roles": _clean_str_list(p.target_roles),
+        "interests": _clean_str_list(p.interests),
+        "locations": _clean_str_list(p.locations),
+        "remote_mode": p.remote_mode,
+        "job_types": _or_none(list(dict.fromkeys(p.job_types))),
+    }, validated_override)
     profile = {
         "schema_version": SCHEMA_VERSION,
         "candidate_id": candidate_id,
@@ -211,13 +273,7 @@ def extract_candidate(text, candidate_id, today=None):
         "skills": skills,
         "experience": experience,
         "languages": languages,
-        "preferences": {
-            "target_roles": _or_none(p.target_roles),
-            "interests": _or_none(p.interests),
-            "locations": _or_none(p.locations),
-            "remote_mode": p.remote_mode,
-            "job_types": _or_none(list(dict.fromkeys(p.job_types))),
-        },
+        "preferences": preferences,
     }
     return CandidateProfile.model_validate(profile).model_dump(), ground.report()
 
@@ -232,9 +288,9 @@ def _requirement(ground, item, what, **values):
     return {**values, "modality": item.modality, "evidence": ev}
 
 
-def extract_job(text, job_id, dataset="manual"):
+def extract_job(text, job_id, dataset="manual", model=None, retries=2):
     """Job ad text -> (JobProfile dict, report dict)."""
-    llm = call_llm(JOB_PROMPT, text, LlmJob)
+    llm = call_llm(JOB_PROMPT, text, LlmJob, model=model, retries=retries)
     ground = _Grounder(text, "job_text")
 
     skills = _skills(ground, llm.skills, with_modality=True)

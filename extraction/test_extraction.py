@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from . import extractor, fetch_datasets
+from . import cli, extractor, fetch_datasets
 from .datasets import load_documents
 from .evidence import locate
 from .schemas import LlmCandidate, LlmJob
@@ -78,9 +78,59 @@ class DatasetsTest(unittest.TestCase):
             jl.write_text(json.dumps({"text": "a"}) + "\n" + json.dumps({"text": "b"}) + "\n", encoding="utf-8")
             self.assertEqual(list(load_documents(jl, limit=1)), [("0", "a")])
 
+    def test_docx_pdf_and_folder_skip_empty(self):
+        from docx import Document
+        from pypdf import PdfWriter
+
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            doc = Document()
+            doc.add_paragraph("Ana Horvat - MSc Computer Science student.")
+            tbl = doc.add_table(rows=1, cols=2)
+            tbl.cell(0, 0).text = "Skills"
+            tbl.cell(0, 1).text = "Python, SQL, Docker"
+            docx_path = folder / "cv_docx.docx"
+            doc.save(str(docx_path))
+
+            # Empty/scanned PDF (blank page) should be skipped in folder mode and rejected standalone
+            blank_pdf = folder / "scanned.pdf"
+            w = PdfWriter()
+            w.add_blank_page(width=200, height=200)
+            with blank_pdf.open("wb") as f:
+                w.write(f)
+
+            # Corrupt PDF should be skipped cleanly in folder mode
+            (folder / "broken.pdf").write_bytes(b"not a pdf")
+
+            cp_txt = folder / "hr_cv.txt"
+            cp_txt.write_bytes("Diplomski studij Računarstva, Zagreb. Vještine: Python, SQL.".encode("cp1250"))
+
+            docs = dict(load_documents(folder))
+            self.assertIn("cv_docx", docs)
+            self.assertIn("Python, SQL, Docker", docs["cv_docx"])
+            self.assertIn("hr_cv", docs)
+            self.assertIn("Računarstva", docs["hr_cv"])
+            self.assertNotIn("scanned", docs)
+            self.assertNotIn("broken", docs)
+
+            with self.assertRaises(ValueError):
+                list(load_documents(blank_pdf))
+            with self.assertRaises(FileNotFoundError):
+                list(load_documents(folder / "does_not_exist"))
+
+            # Real non-empty PDF text extraction (mocked PdfReader page stream to stay pure offline)
+            real_pdf = folder / "cv_real.pdf"
+            real_pdf.write_bytes(b"%PDF-1.4")
+            fake_page = mock.MagicMock()
+            fake_page.extract_text.return_value = "Ana Horvat\nMSc Computer Science, Python, SQL"
+            fake_reader = mock.MagicMock(pages=[fake_page])
+            with mock.patch("pypdf.PdfReader", return_value=fake_reader):
+                loaded = list(load_documents(real_pdf))
+            self.assertEqual(loaded, [("cv_real", "Ana Horvat\nMSc Computer Science, Python, SQL")])
+
 
 def fake_llm(obj):
-    return mock.patch.object(extractor, "call_llm", lambda prompt, text, schema: schema.model_validate(obj))
+    return mock.patch.object(extractor, "call_llm", lambda prompt, text, schema, **_: schema.model_validate(obj))
 
 
 class PipelineTest(unittest.TestCase):
@@ -142,6 +192,115 @@ class PipelineTest(unittest.TestCase):
         self.assertIsNone(profile["experience"][0]["months"])  # year-only dates
         self.assertIsNone(profile["languages"][0]["level"])
         self.assertIsNone(profile["preferences"]["target_roles"])
+
+    def test_preferences_override_and_llm_retry(self):
+        text = "Ana\nSKILLS: Python"
+        llm = {
+            "student_status": {"evidence": None, "is_student": None},
+            "education": [], "experience": [], "languages": [],
+            "skills": [{"evidence": "Python", "names": ["Python"]}],
+            "preferences": {"target_roles": ["data analyst"], "interests": [], "locations": [],
+                            "remote_mode": "onsite", "job_types": []},
+        }
+        with fake_llm(llm):
+            profile, _ = extractor.extract_candidate(
+                text, "cand_2",
+                preferences_override={"locations": ["Zagreb", "Zagreb"], "remote_mode": "hybrid",
+                                      "job_types": ["internship"], "interests": []},
+            )
+        self.assertEqual(profile["preferences"]["target_roles"], ["data analyst"])  # preserved
+        self.assertEqual(profile["preferences"]["locations"], ["Zagreb"])  # overlaid + deduped
+        self.assertEqual(profile["preferences"]["remote_mode"], "hybrid")
+        self.assertEqual(profile["preferences"]["job_types"], ["internship"])
+        self.assertIsNone(profile["preferences"]["interests"])  # [] clears to None
+
+        # Fail fast BEFORE calling LLM on bad preference types or unknown keys
+        with mock.patch.object(extractor, "call_llm") as llm_mock:
+            for bad in ({"bad_key": 1}, {"locations": "Zagreb"}, {"locations": [123]}, {"remote_mode": "mars"}):
+                with self.assertRaises(ValueError):
+                    extractor.extract_candidate(text, "cand_2", preferences_override=bad)
+            self.assertEqual(llm_mock.call_count, 0)
+
+        resp = mock.MagicMock()
+        resp.message.content = json.dumps(llm)
+        with mock.patch.object(extractor.ollama, "chat", side_effect=[RuntimeError("busy"), resp]) as m, \
+             mock.patch.object(extractor.time, "sleep"):
+            parsed = extractor.call_llm("sys", text, LlmCandidate, model="custom:1b", retries=2)
+            self.assertEqual(parsed.skills[0].names, ["Python"])
+            self.assertEqual(m.call_count, 2)
+            self.assertEqual(m.call_args.kwargs["model"], "custom:1b")
+
+        with mock.patch.object(extractor.ollama, "chat", side_effect=RuntimeError("down")), \
+             mock.patch.object(extractor.time, "sleep"), \
+             self.assertRaises(RuntimeError):
+            extractor.call_llm("sys", text, LlmCandidate, retries=1)
+
+        with self.assertRaises(ValueError):
+            extractor.call_llm("sys", text, LlmCandidate, retries=-1)
+
+
+class CliBatchTest(unittest.TestCase):
+    def test_streaming_resume_error_isolation_and_prefs(self):
+        llm = {
+            "student_status": {"evidence": None, "is_student": None},
+            "education": [], "experience": [], "languages": [],
+            "skills": [{"evidence": "Python", "names": ["Python"]}],
+            "preferences": {"target_roles": [], "interests": [], "locations": [], "remote_mode": None, "job_types": []},
+        }
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            inp = tmp / "cvs.jsonl"
+            inp.write_text("\n".join([
+                json.dumps({"id": "1", "text": "CV one with Python"}),
+                json.dumps({"id": "2", "text": "CV two with Python"}),
+                json.dumps({"id": "3", "text": "CV three with Python"}),
+            ]) + "\n", encoding="utf-8")
+            prefs = tmp / "prefs.json"
+            prefs.write_text(json.dumps({"locations": ["Zagreb"], "remote_mode": "remote"}), encoding="utf-8")
+            out = tmp / "out.jsonl"
+            err = tmp / "err.jsonl"
+
+            def flaky_call(prompt, text, schema, **_):
+                if "two" in text:
+                    raise RuntimeError("simulated crash")
+                return schema.model_validate(llm)
+
+            with mock.patch.object(extractor, "call_llm", side_effect=flaky_call):
+                cli.main(["cv", str(inp), "--id-column", "id", "--out", str(out),
+                          "--preferences", str(prefs), "--errors", str(err), "--retries", "0"])
+
+            rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([r["candidate_id"] for r in rows], ["cand_1", "cand_3"])
+            self.assertEqual(rows[0]["preferences"]["locations"], ["Zagreb"])
+            errs = [json.loads(l) for l in err.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(errs[0]["doc_id"], "2")
+
+            # Corrupt trailing line in JSONL shouldn't break --resume
+            with out.open("a", encoding="utf-8") as f:
+                f.write("{broken json\n")
+
+            # Resume with --limit 1 should run the next pending doc (cand_2)
+            seen_texts = []
+            def ok_call(prompt, text, schema, **_):
+                seen_texts.append(text)
+                return schema.model_validate(llm)
+
+            with mock.patch.object(extractor, "call_llm", side_effect=ok_call):
+                cli.main(["cv", str(inp), "--id-column", "id", "--out", str(out), "--resume", "--limit", "1"])
+            self.assertEqual(seen_texts, ["CV two with Python"])
+            valid_rows = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.startswith('{"schema')]
+            self.assertEqual([r["candidate_id"] for r in valid_rows], ["cand_1", "cand_3", "cand_2"])
+
+            # Single-file output mode + safe filename + --preferences rejected for job
+            single_txt = tmp / "my_cv.txt"
+            single_txt.write_text("Ana Horvat, MSc Computer Science student, skills: Python", encoding="utf-8")
+            single_out = tmp / "single.json"
+            with mock.patch.object(extractor, "call_llm", side_effect=ok_call):
+                cli.main(["cv", str(single_txt), "--out", str(single_out)])
+            self.assertEqual(json.loads(single_out.read_text(encoding="utf-8"))["candidate_id"], "cand_my_cv")
+            self.assertEqual(cli._safe_filename("a/b:c"), "a_b_c")
+            with self.assertRaises(SystemExit):
+                cli.main(["job", str(single_txt), "--preferences", str(prefs)])
 
 
 class FetchDatasetsTest(unittest.TestCase):
