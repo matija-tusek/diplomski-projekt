@@ -10,36 +10,84 @@
         {
           "level": "msc",
           "field": "Computer Science",
-          "status": "enrolled"
+          "status": "enrolled",
+          "evidence": {
+            "text": "Education: msc Computer Science enrolled",
+            "source_field": "cv_text",
+            "char_start": 0,
+            "char_end": 40
+          }
         }
       ],
       "skills": [
         {
-          "name": "Python"
+          "name": "Python",
+          "evidence": {
+            "text": "Skill: Python",
+            "source_field": "cv_text",
+            "char_start": 125,
+            "char_end": 138
+          }
         },
         {
-          "name": "PyTorch"
+          "name": "PyTorch",
+          "evidence": {
+            "text": "Skill: PyTorch",
+            "source_field": "cv_text",
+            "char_start": 139,
+            "char_end": 153
+          }
         },
         {
-          "name": "SQL"
+          "name": "SQL",
+          "evidence": {
+            "text": "Skill: SQL",
+            "source_field": "cv_text",
+            "char_start": 154,
+            "char_end": 164
+          }
         },
         {
-          "name": "FastAPI"
+          "name": "FastAPI",
+          "evidence": {
+            "text": "Skill: FastAPI",
+            "source_field": "cv_text",
+            "char_start": 165,
+            "char_end": 179
+          }
         },
         {
-          "name": "Hugging Face"
+          "name": "Hugging Face",
+          "evidence": {
+            "text": "Skill: Hugging Face",
+            "source_field": "cv_text",
+            "char_start": 180,
+            "char_end": 199
+          }
         }
       ],
       "experience": [
         {
           "title": "ML research assistant",
-          "description": "Developed machine-learning models for biomedical time series"
+          "description": "Developed machine-learning models for biomedical time series",
+          "evidence": {
+            "text": "ML research assistant: Developed machine-learning models for biomedical time series",
+            "source_field": "cv_text",
+            "char_start": 41,
+            "char_end": 124
+          }
         }
       ],
       "languages": [
         {
           "language": "English",
-          "level": "C1"
+          "level": "C1",
+          "evidence": {
+            "text": "English C1",
+            "source_field": "cv_text",
+            "char_start": 200,
+            "char_end": 210
+          }
         }
       ],
       "preferences": {
@@ -59,6 +107,19 @@
           "internship",
           "junior"
         ]
+      },
+      "student_status": {
+        "is_student": true,
+        "evidence": {
+          "text": "Education: msc Computer Science enrolled",
+          "source_field": "cv_text",
+          "char_start": 0,
+          "char_end": 40
+        }
+      },
+      "source": {
+        "type": "cv",
+        "raw_text": "Education: msc Computer Science enrolled\nML research assistant: Developed machine-learning models for biomedical time series\nSkill: Python\nSkill: PyTorch\nSkill: SQL\nSkill: FastAPI\nSkill: Hugging Face\nEnglish C1"
       }
     },
     "normalized": {
@@ -164,33 +225,75 @@
         {
           "level": "bsc",
           "field": "Computer Science",
-          "status": "enrolled"
+          "status": "enrolled",
+          "evidence": {
+            "text": "Education: bsc Computer Science enrolled",
+            "source_field": "cv_text",
+            "char_start": 0,
+            "char_end": 40
+          }
         }
       ],
       "skills": [
         {
-          "name": "JavaScript"
+          "name": "JavaScript",
+          "evidence": {
+            "text": "Skill: JavaScript",
+            "source_field": "cv_text",
+            "char_start": 107,
+            "char_end": 124
+          }
         },
         {
-          "name": "React"
+          "name": "React",
+          "evidence": {
+            "text": "Skill: React",
+            "source_field": "cv_text",
+            "char_start": 125,
+            "char_end": 137
+          }
         },
         {
-          "name": "CSS"
+          "name": "CSS",
+          "evidence": {
+            "text": "Skill: CSS",
+            "source_field": "cv_text",
+            "char_start": 138,
+            "char_end": 148
+          }
         },
         {
-          "name": "Figma"
+          "name": "Figma",
+          "evidence": {
+            "text": "Skill: Figma",
+            "source_field": "cv_text",
+            "char_start": 149,
+            "char_end": 161
+          }
         }
       ],
       "experience": [
         {
           "title": "Student developer",
-          "description": "Built React web apps for a student association"
+          "description": "Built React web apps for a student association",
+          "evidence": {
+            "text": "Student developer: Built React web apps for a student association",
+            "source_field": "cv_text",
+            "char_start": 41,
+            "char_end": 106
+          }
         }
       ],
       "languages": [
         {
           "language": "English",
-          "level": "C1"
+          "level": "C1",
+          "evidence": {
+            "text": "English C1",
+            "source_field": "cv_text",
+            "char_start": 162,
+            "char_end": 172
+          }
         }
       ],
       "preferences": {
@@ -209,6 +312,19 @@
           "internship",
           "junior"
         ]
+      },
+      "student_status": {
+        "is_student": true,
+        "evidence": {
+          "text": "Education: bsc Computer Science enrolled",
+          "source_field": "cv_text",
+          "char_start": 0,
+          "char_end": 40
+        }
+      },
+      "source": {
+        "type": "cv",
+        "raw_text": "Education: bsc Computer Science enrolled\nStudent developer: Built React web apps for a student association\nSkill: JavaScript\nSkill: React\nSkill: CSS\nSkill: Figma\nEnglish C1"
       }
     },
     "normalized": {

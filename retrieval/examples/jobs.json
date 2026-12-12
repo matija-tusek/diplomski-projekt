@@ -15,38 +15,84 @@
       },
       "remote_mode": {
         "value": "hybrid",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Work mode: hybrid (required)",
+          "source_field": "job_text",
+          "char_start": 24,
+          "char_end": 52
+        }
       },
       "skills": [
         {
           "name": "Python",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "Python (required)",
+            "source_field": "job_text",
+            "char_start": 53,
+            "char_end": 70
+          }
         },
         {
           "name": "SQL",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "SQL (required)",
+            "source_field": "job_text",
+            "char_start": 71,
+            "char_end": 85
+          }
         },
         {
           "name": "Docker",
-          "modality": "preferred"
+          "modality": "preferred",
+          "evidence": {
+            "text": "Docker (preferred)",
+            "source_field": "job_text",
+            "char_start": 86,
+            "char_end": 104
+          }
         }
       ],
       "education": {
         "level": "msc",
         "field": "Computer Science",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Education: msc Computer Science (required)",
+          "source_field": "job_text",
+          "char_start": 105,
+          "char_end": 147
+        }
       },
       "experience": {
         "min_years": 2,
-        "modality": "preferred"
+        "modality": "preferred",
+        "evidence": {
+          "text": "Experience: 2+ years (preferred)",
+          "source_field": "job_text",
+          "char_start": 148,
+          "char_end": 180
+        }
       },
       "languages": [
         {
           "language": "English",
           "level": "B2",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "English B2 (required)",
+            "source_field": "job_text",
+            "char_start": 181,
+            "char_end": 202
+          }
         }
-      ]
+      ],
+      "source": {
+        "dataset": "synthetic",
+        "raw_text": "Machine Learning Intern\nWork mode: hybrid (required)\nPython (required)\nSQL (required)\nDocker (preferred)\nEducation: msc Computer Science (required)\nExperience: 2+ years (preferred)\nEnglish B2 (required)"
+      }
     },
     "normalized": {
       "skills": [
@@ -129,20 +175,44 @@
       },
       "remote_mode": {
         "value": "onsite",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Work mode: onsite (required)",
+          "source_field": "job_text",
+          "char_start": 22,
+          "char_end": 50
+        }
       },
       "skills": [
         {
           "name": "Python",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "Python (required)",
+            "source_field": "job_text",
+            "char_start": 51,
+            "char_end": 68
+          }
         },
         {
           "name": "machine learning",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "machine learning (required)",
+            "source_field": "job_text",
+            "char_start": 69,
+            "char_end": 96
+          }
         },
         {
           "name": "statistics",
-          "modality": "preferred"
+          "modality": "preferred",
+          "evidence": {
+            "text": "statistics (preferred)",
+            "source_field": "job_text",
+            "char_start": 97,
+            "char_end": 119
+          }
         }
       ],
       "education": null,
@@ -151,9 +221,19 @@
         {
           "language": "German",
           "level": "B2",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "German B2 (required)",
+            "source_field": "job_text",
+            "char_start": 120,
+            "char_end": 140
+          }
         }
-      ]
+      ],
+      "source": {
+        "dataset": "synthetic",
+        "raw_text": "Junior Data Scientist\nWork mode: onsite (required)\nPython (required)\nmachine learning (required)\nstatistics (preferred)\nGerman B2 (required)"
+      }
     },
     "normalized": {
       "skills": [
@@ -236,25 +316,53 @@
       },
       "remote_mode": {
         "value": "remote",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Work mode: remote (required)",
+          "source_field": "job_text",
+          "char_start": 22,
+          "char_end": 50
+        }
       },
       "skills": [
         {
           "name": "Python",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "Python (required)",
+            "source_field": "job_text",
+            "char_start": 51,
+            "char_end": 68
+          }
         },
         {
           "name": "FastAPI",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "FastAPI (required)",
+            "source_field": "job_text",
+            "char_start": 69,
+            "char_end": 87
+          }
         },
         {
           "name": "PostgreSQL",
-          "modality": "preferred"
+          "modality": "preferred",
+          "evidence": {
+            "text": "PostgreSQL (preferred)",
+            "source_field": "job_text",
+            "char_start": 88,
+            "char_end": 110
+          }
         }
       ],
       "education": null,
       "experience": null,
-      "languages": []
+      "languages": [],
+      "source": {
+        "dataset": "synthetic",
+        "raw_text": "Python Backend Intern\nWork mode: remote (required)\nPython (required)\nFastAPI (required)\nPostgreSQL (preferred)"
+      }
     },
     "normalized": {
       "skills": [
@@ -337,29 +445,63 @@
       },
       "remote_mode": {
         "value": "onsite",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Work mode: onsite (required)",
+          "source_field": "job_text",
+          "char_start": 20,
+          "char_end": 48
+        }
       },
       "skills": [
         {
           "name": "SQL",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "SQL (required)",
+            "source_field": "job_text",
+            "char_start": 49,
+            "char_end": 63
+          }
         },
         {
           "name": "Excel",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "Excel (required)",
+            "source_field": "job_text",
+            "char_start": 64,
+            "char_end": 80
+          }
         },
         {
           "name": "Power BI",
-          "modality": "preferred"
+          "modality": "preferred",
+          "evidence": {
+            "text": "Power BI (preferred)",
+            "source_field": "job_text",
+            "char_start": 81,
+            "char_end": 101
+          }
         }
       ],
       "education": {
         "level": "bsc",
         "field": "Economics",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Education: bsc Economics (required)",
+          "source_field": "job_text",
+          "char_start": 102,
+          "char_end": 137
+        }
       },
       "experience": null,
-      "languages": []
+      "languages": [],
+      "source": {
+        "dataset": "synthetic",
+        "raw_text": "Data Analyst Intern\nWork mode: onsite (required)\nSQL (required)\nExcel (required)\nPower BI (preferred)\nEducation: bsc Economics (required)"
+      }
     },
     "normalized": {
       "skills": [
@@ -442,21 +584,43 @@
       },
       "remote_mode": {
         "value": "hybrid",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Work mode: hybrid (required)",
+          "source_field": "job_text",
+          "char_start": 20,
+          "char_end": 48
+        }
       },
       "skills": [
         {
           "name": "Figma",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "Figma (required)",
+            "source_field": "job_text",
+            "char_start": 49,
+            "char_end": 65
+          }
         },
         {
           "name": "user research",
-          "modality": "preferred"
+          "modality": "preferred",
+          "evidence": {
+            "text": "user research (preferred)",
+            "source_field": "job_text",
+            "char_start": 66,
+            "char_end": 91
+          }
         }
       ],
       "education": null,
       "experience": null,
-      "languages": []
+      "languages": [],
+      "source": {
+        "dataset": "synthetic",
+        "raw_text": "UX/UI Design Intern\nWork mode: hybrid (required)\nFigma (required)\nuser research (preferred)"
+      }
     },
     "normalized": {
       "skills": [
@@ -524,25 +688,53 @@
       },
       "remote_mode": {
         "value": "hybrid",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Work mode: hybrid (required)",
+          "source_field": "job_text",
+          "char_start": 26,
+          "char_end": 54
+        }
       },
       "skills": [
         {
           "name": "JavaScript",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "JavaScript (required)",
+            "source_field": "job_text",
+            "char_start": 55,
+            "char_end": 76
+          }
         },
         {
           "name": "React",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "React (required)",
+            "source_field": "job_text",
+            "char_start": 77,
+            "char_end": 93
+          }
         },
         {
           "name": "TypeScript",
-          "modality": "preferred"
+          "modality": "preferred",
+          "evidence": {
+            "text": "TypeScript (preferred)",
+            "source_field": "job_text",
+            "char_start": 94,
+            "char_end": 116
+          }
         }
       ],
       "education": null,
       "experience": null,
-      "languages": []
+      "languages": [],
+      "source": {
+        "dataset": "synthetic",
+        "raw_text": "Frontend Developer Intern\nWork mode: hybrid (required)\nJavaScript (required)\nReact (required)\nTypeScript (preferred)"
+      }
     },
     "normalized": {
       "skills": [
@@ -625,29 +817,63 @@
       },
       "remote_mode": {
         "value": "hybrid",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Work mode: hybrid (required)",
+          "source_field": "job_text",
+          "char_start": 20,
+          "char_end": 48
+        }
       },
       "skills": [
         {
           "name": "Python",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "Python (required)",
+            "source_field": "job_text",
+            "char_start": 49,
+            "char_end": 66
+          }
         },
         {
           "name": "transformers",
-          "modality": "unspecified"
+          "modality": "unspecified",
+          "evidence": {
+            "text": "transformers (unspecified)",
+            "source_field": "job_text",
+            "char_start": 67,
+            "char_end": 93
+          }
         },
         {
           "name": "NLP",
-          "modality": "required"
+          "modality": "required",
+          "evidence": {
+            "text": "NLP (required)",
+            "source_field": "job_text",
+            "char_start": 94,
+            "char_end": 108
+          }
         }
       ],
       "education": {
         "level": "msc",
         "field": "Computer Science",
-        "modality": "required"
+        "modality": "required",
+        "evidence": {
+          "text": "Education: msc Computer Science (required)",
+          "source_field": "job_text",
+          "char_start": 109,
+          "char_end": 151
+        }
       },
       "experience": null,
-      "languages": []
+      "languages": [],
+      "source": {
+        "dataset": "synthetic",
+        "raw_text": "NLP Engineer Intern\nWork mode: hybrid (required)\nPython (required)\ntransformers (unspecified)\nNLP (required)\nEducation: msc Computer Science (required)"
+      }
     },
     "normalized": {
       "skills": [
