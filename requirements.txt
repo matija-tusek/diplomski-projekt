@@ -1,0 +1,21 @@
+# Shared dependencies for the whole pipeline (Git Rules, Rule 7).
+# Pull dev before editing; pin versions; mention new packages in the PR description.
+
+# Group 1: LLM extraction
+ollama==0.6.3
+pydantic==2.14.2
+pypdf==7.3.1
+python-docx==1.2.0
+
+# Group 2: skill normalization + ESCO (CPU torch from PyPI; for CUDA see group02/README.md)
+rapidfuzz==3.14.6
+numpy==2.4.6
+sentence-transformers==6.3.0
+transformers==5.23.0
+torch==2.14.1
+
+# Group 3: retrieval
+faiss-cpu==1.16.1
+
+# Tests
+pytest==9.2.0
