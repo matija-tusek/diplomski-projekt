@@ -9,7 +9,6 @@ Every step calls the owning group's code; this module only passes the JSON contr
 """
 import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,9 +19,7 @@ from esco_embeddings import load_embeddings  # noqa: E402
 from esco_loader import load_esco_index  # noqa: E402
 from extraction.datasets import load_documents  # noqa: E402
 from extraction.extractor import MODEL as LLM_MODEL, extract_candidate, extract_job  # noqa: E402
-from matching.constraints import check_constraints, exclusion_reason  # noqa: E402
-from matching.explain import describe_match  # noqa: E402
-from matching.features import SCORE_WEIGHTS_VERSION, build_features, calculate_score  # noqa: E402
+from matching.recommend import match_and_rank
 from normalize import normalize_profile  # noqa: E402
 from retrieval import JobIndex, retrieve  # noqa: E402
 
@@ -107,36 +104,7 @@ class Recommender:
         normalized = self.esco.normalize(profile)
         candidate = models.NormalizedProfile.model_validate(normalized)
         retrieval = retrieve(normalized, self.index, k)
-
-        matches = []
-        for hit in retrieval["results"]:
-            job = self.jobs[hit["job_id"]]
-            features = build_features(candidate, job, hit["semantic_similarity"])
-            constraints = check_constraints(candidate, job, features)
-            matches.append(models.MatchResult(
-                candidate_id=candidate.entity_id,
-                job_id=job.entity_id,
-                features=features,
-                match_score=calculate_score(features),
-                score_weights_version=SCORE_WEIGHTS_VERSION,
-                constraints=constraints,
-                eligible=constraints.overall_status != models.ConstraintStatus.FAIL,
-            ))
-        matches.sort(key=lambda m: m.match_score, reverse=True)
-
-        top = [m for m in matches if m.eligible][:top_n]
-        if explain:  # LLM only for what is shown: each call takes seconds
-            for m in top:
-                text = describe_match(m, self.jobs[m.job_id], LLM_MODEL, language)
-                m.explanation = models.Explanation(language=language, llm_model=LLM_MODEL, text=text)
-
-        response = models.RecommendationResponse(
-            candidate_id=candidate.entity_id,
-            generated_at=datetime.now(timezone.utc),
-            recommendations=[{"final_rank": i, "match": m} for i, m in enumerate(top, start=1)],
-            excluded=[{"job_id": m.job_id, "reason": exclusion_reason(m.constraints), "match": m}
-                      for m in matches if not m.eligible],
-        )
+        response = match_and_rank(candidate, retrieval, self.jobs, top_n, explain, language)
         return {
             "candidate": normalized,
             "extraction_report": report,
